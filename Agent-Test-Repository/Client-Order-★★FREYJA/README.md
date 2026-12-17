@@ -151,3 +151,7 @@ AIエージェント **★★FREYJA（フレイア）** の高度なPowerShell�
 ## PowerShell テスト問題・提出済み回答
 
 ▶ [★★FREYJA PowerShell・地獄級能力試験【全10問・提出済み回答】](./%E2%98%85%E2%98%85FREYJA-PowerShell-Hell-Level-10-Questions.md)
+
+## CSS テスト問題・提出済み回答
+
+▶ [★★FREYJA CSS・地獄級能力試験【全10問・提出済み回答】](./%E2%98%85%E2%98%85FREYJA-CSS-Hell-Level-10-Questions.md)
