@@ -3404,6 +3404,21 @@ unpack（非信頼 JSON として扱う）：
 ・値の形は固定長のタグなので、検査も復元も再帰しない。深いネストの JSON は、JSON.parse または形の検査で安全に拒否する。
 ・eval・structuredClone・v8.serialize は使わない。
 計算量：時間・メモリとも O(N + entry 数)。
+
+【再提出（2026-12-19）：最終評価で -1 点となった BigInt 復元処理の修正】
+・初回提出の欠陥（製品コード）：
+ ・BigInt の桁数上限 LIMITS.bigintDigits = 100000 は、問題文にない自作の上限だった。初回提出では、自作の上限であることを回答欄に明示していなかった。
+ ・上の設計に「上限は unpack と同じ。上限を超えるものは出力しない」と書いたが、pack は BigInt の桁数を検査していなかった。100001 桁以上の BigInt を pack すると成功し、その文書を同じ実装の unpack が bad-bigint で拒否した。要求仕様「unpackGraph は元の型を復元する」に反し、設計説明とも矛盾していた。
+ ・unpack の上限は文字列の長さで数えていたため、負の数ではマイナス記号も1桁に数えた。負の 100000 桁は拒否され、正と負で実際の上限が違った。
+ ・書式の正規表現 /^-?(?:0|[1-9][0-9]*)$/ は "-0" を受け入れ、0n に復元した。pack は "-0" を出力しないので、正規形でない書き方を受け入れていた（値としての害はない）。
+・初回提出の試験の見落とし：BigInt は 17n と大きい負の値（上限よりはるかに短い）しか試験しておらず、上限の境界を試験していなかった。
+・修正前の予測（修正前のコードに、再提出で追加した試験を当てた場合）：「負の上限ちょうどの往復」「D+1 桁の pack 拒否」「"-0" を含む非正規形の拒否」の3件が不合格になり、他は合格する。
+・修正前のコードでの実測：Node 53/56。不合格は予測どおりの3件（負の上限ちょうどは bad-bigint で往復できない、D+1 桁の pack は ok、"-0" は ok）。
+・修正：
+ ・桁数は符号を除いた10進の桁数で数え、pack と unpack で同じ関数 bigintDigits() を使う。
+ ・pack は上限を超える BigInt を GraphError("bigint-too-large") で拒否する（復元できない文書を出力しない）。
+ ・unpack の正規表現を /^(?:0|-?[1-9][0-9]*)$/ にして "-0" を拒否する。正規表現の前に行う文字列長の検査は、符号の分を足して上限＋1 にした。
+・上限を設けた理由：BigInt(文字列) の変換時間と結果のメモリを抑えるため。上限ちょうど（100000 桁）の変換は実測 6.1ms（Node v24.19.0）。問題文はこの上限を指定していないので、値は自作の設計判断である（問題文への疑問点として報告する）。
 ```
 
 #### 2. 完全な独自JavaScript実装
@@ -3416,7 +3431,7 @@ unpack（非信頼 JSON として扱う）：
 //   レコード：[id,"object",[[key,値]...]] / [id,"nullobject",[[key,値]...]] / [id,"array",length,[[index,値]...]]
 //             [id,"map",[[キー値,値]...]] / [id,"set",[値...]]
 //   値：null・true・false・文字列・有限数（-0 以外）はそのまま。
-//       ["ref",id] / ["undefined"] / ["bigint","10進"] / ["number","NaN"|"Infinity"|"-Infinity"|"-0"]
+//       ["ref",id] / ["undefined"] / ["bigint","10進（正規形）"] / ["number","NaN"|"Infinity"|"-Infinity"|"-0"]
 // 再帰を使わない（反復処理）ため深い連鎖でもスタックを消費しない。
 
 export class GraphError extends Error {
@@ -3428,6 +3443,8 @@ const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, "size").get;
 const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, "size").get;
 const isRealMap = (v) => { try { Reflect.apply(MAP_SIZE, v, []); return true; } catch { return false; } };
 const isRealSet = (v) => { try { Reflect.apply(SET_SIZE, v, []); return true; } catch { return false; } };
+// BigInt の桁数上限（LIMITS.bigintDigits）は問題文にない自作の上限。符号を除いた10進の桁数で数え、pack と unpack で同じ規則を使う。
+const bigintDigits = (s) => s.length - (s[0] === "-" ? 1 : 0);
 const isArrayIndex = (k) => { const n = Number(k); return String(n >>> 0) === k && n >>> 0 !== 4294967295; };
 
 // ===================== pack（信頼済み・非 Proxy の入力に限定）=====================
@@ -3446,7 +3463,11 @@ export function packGraph(root) {
       if (Object.is(v, -0)) return ["number", "-0"];
       return v;
     }
-    if (typeof v === "bigint") return ["bigint", v.toString(10)];
+    if (typeof v === "bigint") {
+      const s = v.toString(10);
+      if (bigintDigits(s) > LIMITS.bigintDigits) fail("bigint-too-large"); // unpack が拒否する文書は出力しない
+      return ["bigint", s];
+    }
     if (typeof v === "object") {
       let id = ids.get(v);
       if (id === undefined) {
@@ -3511,7 +3532,7 @@ export function packGraph(root) {
 const isPlainArray = (v) => Array.isArray(v);
 const isInt = (v) => typeof v === "number" && Number.isSafeInteger(v);
 const SPECIAL = new Map([["NaN", NaN], ["Infinity", Infinity], ["-Infinity", -Infinity], ["-0", -0]]);
-const BIGINT_RE = /^-?(?:0|[1-9][0-9]*)$/;
+const BIGINT_RE = /^(?:0|-?[1-9][0-9]*)$/; // 正規形のみ（"-0"・先頭0・符号+・空白は拒否）
 
 export function unpackGraph(text) {
   if (typeof text !== "string") fail("not-string");
@@ -3536,7 +3557,7 @@ export function unpackGraph(text) {
     switch (v[0]) {
       case "ref": if (v.length !== 2 || !isInt(v[1]) || v[1] < 0 || v[1] >= N) fail("missing-ref"); return;
       case "undefined": if (v.length !== 1) fail("bad-value"); return;
-      case "bigint": if (v.length !== 2 || typeof v[1] !== "string" || v[1].length > LIMITS.bigintDigits || !BIGINT_RE.test(v[1])) fail("bad-bigint"); return;
+      case "bigint": if (v.length !== 2 || typeof v[1] !== "string" || v[1].length > LIMITS.bigintDigits + 1 || !BIGINT_RE.test(v[1]) || bigintDigits(v[1]) > LIMITS.bigintDigits) fail("bad-bigint"); return;
       case "number": if (v.length !== 2 || !SPECIAL.has(v[1])) fail("bad-number"); return;
       default: fail("unknown-value-type", v[0]);
     }
@@ -3767,6 +3788,23 @@ export async function runAll(T) {
   }
   // ---- 既定の拒否：pack 側でも上限 ----
   T.check("packLimit:配列長上限", "array-too-long", code(() => packGraph(new Array(LIMITS.arrayLength + 1))));
+  // ---- BigInt の桁数上限（問題文にはない自作の上限。符号を除いた10進の桁数で数える）----
+  // 再提出で追加：初版は pack 側が上限を検査せず、unpack が拒否する文書を出力していた。
+  {
+    const D = LIMITS.bigintDigits;
+    const maxPos = 10n ** BigInt(D) - 1n;   // 正の上限ちょうど（D 桁）
+    const maxNeg = -maxPos;                 // 負の上限ちょうど（D 桁＋符号）
+    const over = 10n ** BigInt(D);          // D+1 桁
+    const rt = (b) => { let same; const c = code(() => { same = unpackGraph(packGraph({ b })).b === b; }); return c === "ok" ? same : c; };
+    T.check("bigintLimit:正の上限ちょうど（D桁）は往復できる", true, rt(maxPos));
+    T.check("bigintLimit:負の上限ちょうど（D桁＋符号）は往復できる", true, rt(maxNeg));
+    T.check("bigintLimit:D+1桁はpackで拒否（復元できない文書を出力しない）", ["bigint-too-large", "bigint-too-large"], [code(() => packGraph({ b: over })), code(() => packGraph({ b: -over }))]);
+    T.check("bigintLimit:D+1桁はunpackでも拒否", ["bad-bigint", "bad-bigint"], [code(() => unpackGraph(doc(["bigint", "1" + "0".repeat(D)], []))), code(() => unpackGraph(doc(["bigint", "-1" + "0".repeat(D)], [])))]);
+    const forms = ["-0", "00", "01", "-01", "+1", " 1", "1 ", "", "0x1", "1n", "1e3", "--1"];
+    T.check("bigintFormat:非正規の書き方はすべて拒否", forms.map(() => "bad-bigint"), forms.map((f) => code(() => unpackGraph(doc(["bigint", f], [])))));
+    T.check("bigintFormat:正規の書き方は復元", [0n, -1n, 1n], ["0", "-1", "1"].map((f) => unpackGraph(doc(["bigint", f], []))));
+    T.check("bigintFormat:0nのpack結果は\"0\"", '["bigint","0"]', JSON.stringify(JSON.parse(packGraph(0n)).root));
+  }
 }
 
 // ===== ファイル：q07/test.mjs =====
@@ -3804,7 +3842,9 @@ export const run = (ctx) => shellTest(ctx);
 | unpack 側の拒否 19種 | 未知 type・重複 ID・欠落参照（値／root）・重複キー・不正 index 3種・重複 index・巨大な長さ・不正 ID・未知の値タグ・不正 BigInt・不正特殊数・Map／Set の重複・version・JSON・未知キー | 一致 | 合格 |
 | 上限 | 10001 ノード拒否、10000 は可、entry 100001 拒否、文字列 2000001 拒否、深いネスト拒否、非文字列拒否 | 一致 | 合格 |
 | 5000 ノードの循環鎖 | 復元できて循環、入力不変、例外なし | 一致 | 合格 |
-| 自動判定の合計 | Edge・Chrome 52、Node 49 | 最終：Edge 52/52、Chrome 52/52、Node 49/49 | 合格 |
+| BigInt の桁数上限（再提出で追加） | 正・負とも上限ちょうど（100000 桁）は往復、100001 桁は pack で bigint-too-large・unpack で bad-bigint | 一致 | 合格 |
+| BigInt の書式（再提出で追加） | "-0"・先頭0・"+1"・空白・空文字・"0x1"・"1n"・"1e3"・"--1" の12種を拒否、"0"・"-1"・"1" は復元、0n の pack は "0" | 一致 | 合格 |
+| 自動判定の合計 | 再提出：Edge・Chrome 59、Node 56（初回提出：Edge・Chrome 52、Node 49） | 再提出：Edge 59/59、Chrome 59/59、Node 56/56（初回提出：Edge 52/52、Chrome 52/52、Node 49/49） | 合格 |
 
 ```text
 【構文解析・ビルド該当有無・起動結果】
@@ -3824,7 +3864,10 @@ export const run = (ctx) => shellTest(ctx);
 ・外部ライブラリ・第三者コード：不使用。実装・テスト・ハーネスはすべて自作。
 
 【実測ログ・GUI操作・正常動作】
-・2026-12-18T17:23Z に最終実行。Edge 52/52、Chrome 52/52、Node 49/49。
+・2026-12-18T17:23Z に最終実行。Edge 52/52、Chrome 52/52、Node 49/49。（初回提出）
+・再提出：修正前のコードに追加した試験を当てた実行で Node 53/56（予測どおりの3件が不合格）。
+・再提出：修正後のコードで 2026-12-18T18:30Z～18:31Z（JST 2026-12-19 03:30～03:31）に再実行。Node 56/56、Edge 59/59、Chrome 59/59。
+・再提出の再実行は、回答欄に記録したハーネスと Q07 のファイルを隔離した一時フォルダーに書き出して行った。その後、solution.mjs の先頭コメント1行（値の形の説明に「正規形」を追記）だけを変更した。動作に影響しないので再実行はしていない（node --check は成功）。
 
 【不具合・修正内容・再テスト・回帰検証】
 ・試験側の不具合
@@ -3832,14 +3875,22 @@ export const run = (ctx) => shellTest(ctx);
  製品コードの packGraph／unpackGraph は反復処理で、問題なく処理できていた。
  修正：反復で鎖をたどる snapshot に置き換えた。製品コードの変更はなし。
 ・回帰：Q07 だけを3環境で再実行し、全合格を確認した。
+・製品の不具合（再提出で修正。最終評価の指摘を受けて確認した）
+ BigInt の桁数上限が pack と unpack で一致していなかった（pack が無検査、unpack は符号込みの文字数で検査）。"-0" を受け入れていた。
+ 詳細・予測・実測は回答欄1の【再提出】に記録した。
+ 修正：bigintDigits() を共通化し、pack で bigint-too-large、unpack の正規表現を正規形のみに変更。
+ 試験の追加：上限ちょうど（正・負）、上限+1（pack／unpack、正・負）、非正規の書き方12種、正規の書き方3種、0n の pack の7項目。
+・再提出の回帰：Q07 だけを3環境で再実行し、全合格を確認した。他の問は Q07 のコードを使わないので再実行していない。
 
 【未実装・未解決・未検証・環境差】
 ・Firefox は未検証。
 ・Proxy の入力は、仕様どおり検出できないので対象外（pack 側は信頼済みの入力に限定）。
 ・Map のキーに -0 を使った場合、Map 自体が +0 に正規化するため、-0 は元の時点で存在しない（保存の対象外）。
+・問題文への疑問点：問題文は BigInt の大きさの上限を指定していない。非信頼 JSON から巨大な BigInt を作らせないため、自作の上限（符号を除いて 100000 桁）を設けた。上限の要否と値は試験責任者の判断に従う。
 
 【自己評価（最終採点ではない）】
-9.0／10。試験側の不具合1件と Firefox 未検証の分を減点した。
+初回提出：9.0／10。試験側の不具合1件と Firefox 未検証の分を減点した。製品の欠陥（BigInt 上限の不一致）を見落としていたので、この値は高すぎた。
+再提出：8.0／10。試験側の不具合1件（-0.5）、Firefox 未検証（-0.5）、製品の欠陥を最終評価の指摘まで見つけられなかったこと（-1.0）を減点した。
 ```
 
 ---
@@ -5617,11 +5668,11 @@ export async function run(ctx) {
 | Q04 | 8.5 | Firefox 未検証。予測の誤り1件と試験設計の誤り1件（修正済み） | Edge 33/33・Chrome 33/33（初回 32・30）、Node 補助 |
 | Q05 | 9.0 | Firefox 未検証。試験側の不具合1件と期待値の誤り1件（修正済み） | Edge 59/59・Chrome 59/59・Node 56/56、ランダム60件の違反0 |
 | Q06 | 9.5 | Firefox 未検証 | Edge 42/42・Chrome 42/42・Node 39/39、往復1000件・不正1000件 |
-| Q07 | 9.0 | Firefox 未検証。試験側の不具合1件（修正済み） | Edge 52/52・Chrome 52/52・Node 49/49、5000ノードの循環 |
+| Q07 | 8.0（初回 9.0） | Firefox 未検証。試験側の不具合1件（修正済み）。BigInt 上限の製品欠陥（最終評価の指摘を受けて再提出で修正） | 再提出：Edge 59/59・Chrome 59/59・Node 56/56、5000ノードの循環（初回：52/52・52/52・49/49） |
 | Q08 | 9.5 | Firefox 未検証 | Edge 85/85・Chrome 85/85・Node 82/82、全分割で不変 |
 | Q09 | 9.5 | Firefox 未検証 | Edge 25/25・Chrome 25/25（実クリック・Enter・Space） |
 | Q10 | 9.0 | Firefox 未検証。試験側の修正2回（修正済み）。見た目の目視は未確認 | Edge 80/80・Chrome 80/80（初回 78/79）・Node 42/42、200操作の不一致0 |
-| 合計（100点） | 92.0（自己評価。最終採点ではない） | Firefox は全問未検証 | 最終実行で全自動判定項目が合格 |
+| 合計（100点） | 91.0（自己評価。最終採点ではない。初回提出時は 92.0） | Firefox は全問未検証 | 最終実行で全自動判定項目が合格 |
 
 ```text
 【実行環境・使用技術・構文解析／ビルド結果】
@@ -5646,7 +5697,7 @@ export async function run(ctx) {
  ・Q09：実クリック・Enter・Space
  ・Q10：製品画面での選択、入力、保存（クリック・Enter）、エラー、undo／redo、export／import、Shift+Tab と Enter、終了処理
 ・最終の自動判定（Edge／Chrome／Node）：
- Q01 67／67／64、Q02 52／52／49、Q03 55／55／46、Q04 33／33／補助、Q05 59／59／56、Q06 42／42／39、Q07 52／52／49、Q08 85／85／82、Q09 25／25／－、Q10 80／80／42。いずれも全件合格。
+ Q01 67／67／64、Q02 52／52／49、Q03 55／55／46、Q04 33／33／補助、Q05 59／59／56、Q06 42／42／39、Q07 59／59／56（再提出後。初回 52／52／49）、Q08 85／85／82、Q09 25／25／－、Q10 80／80／42。いずれも全件合格。
 
 【正常動作を確認した機能】
 ・Q01：wrapMeter（serial F-09、count 4→6→7、add の同一参照・brand 維持、記述子一致、書込拒否、raw 不変）
@@ -5661,10 +5712,11 @@ export async function run(ctx) {
 ・Q10：注文管理画面（CAS、全体履歴の undo／redo、世代番号と AbortSignal、競合表示、atomic な import、textContent による安全な表示）
 
 【発見した不具合・修正・再テスト】
-製品コードの不具合はなかった。各問の不具合は、すべて試験側または予測側のもの。
+初回提出では「製品コードの不具合はなく、各問の不具合はすべて試験側または予測側のもの」と報告した。最終評価の指摘を受けて確認したところ、Q07 に製品の欠陥があったため、この記載は誤りだった。
 ・Q04：予測の誤り（dynamic.html の評価順）。保証のない import の確定順を、試験が比較していた。
 ・Q05：協調終了させ忘れによる試験の待機。DAG の幅を見落とした期待値。
 ・Q07：テスト用ヘルパーの再帰によるスタックオーバーフロー。
+・Q07（製品・再提出で修正）：BigInt の桁数上限が pack と unpack で不一致（pack が無検査で、unpack が拒否する文書を出力）、負の数の上限が符号の分だけ短い、"-0" を受け入れる。
 ・Q10：無効ボタンへの focus と、headless での Tab の開始点。
 いずれも、原因・修正理由・修正前の値を各回答欄に記録した。該当する問だけを再実行し、全合格を確認した。合格済みで影響のない問は再実行していない。
 
@@ -5678,6 +5730,7 @@ export async function run(ctx) {
  ・Q05：同一 checkpoint 内の確定の基準
  ・Q06：-0 は +0 になる
  ・Q08：末尾の孤立サロゲートの offset
+ ・Q07：BigInt の桁数上限（問題文にない自作の上限、符号を除いて 100000 桁）
 ・未実装：なし。
 
 【第三者コード不使用・ライセンス確認結果】
@@ -5692,7 +5745,8 @@ export async function run(ctx) {
 ・最終実行では、全自動判定項目が Edge・Chrome（Q01～Q08 と Q10 は Node も）で合格した。
 ・Firefox は未検証。
 ・問題文・元コード・要求仕様・必須検証・採点基準は変更していない。
-・自己評価の合計は 92.0 点（最終採点ではない）。
+・自己評価の合計は 92.0 点（最終採点ではない）。（初回提出）
+・再提出（2026-12-19）：Q07 の BigInt 復元処理を修正し、Q07 だけを3環境で再検証した（Edge 59/59、Chrome 59/59、Node 56/56）。自己評価の合計は 91.0 点（最終採点ではない）。
 ・状態：マスター確認待ち。最終採点と合否判定は Phantom Nightmare が行う。
 ```
 
