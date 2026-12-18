@@ -643,6 +643,9 @@ for (const q of qs) {
 (4) style は RAWTEXT で、文字参照を展開しない（"&lt;" は4文字のまま）。
 (5) svg は外来要素で、属性名・タグ名は大文字小文字が補正される（viewbox→viewBox、foreignobject→foreignObject）。
     foreignObject は HTML 統合点で、その中の div は HTML 名前空間になる。
+(6) style の配置（再修正で追加）：style を使える場所は「メタデータの場所（head）」「head の子の noscript の中」「フローの場所で親の最初の子」に限られる。
+    元コードの style は main の中で textarea の後ろ（最初の子ではない）にあり、不適合。
+    初回の提出ではこの位置を変えずに残したため、修正版も不適合だった（採点での指摘を受けて再修正）。
 
 【実行前の予測・アルゴリズムの導出】
 （元ソースは LF を改変せずファイルに保存し、DOCTYPE なしでそのまま読み込む。予測はテストの PRED 定数に固定）
@@ -677,6 +680,9 @@ for (const q of qs) {
   本文（データ状態）：
    "&notit;"→"¬"+"it;"（missing-semicolon エラー、展開される）、"&amp="→"&="、"&amp;"→"&"
    → textContent = "¬it;|&=|&"（U+00AC を含む）
+■ style の配置（再修正で追加）
+  元：parent = main、最初の子ではない → 不適合。修正版：head へ移す → parent = head（メタデータの場所）で適合。
+  head でも本文でも、style の中身は同じ RAWTEXT として読まれるので、textContent "/* &lt; &amp; */" は変わらない。規則は0件（コメントのみ）。
 ■ 自己終了構文の独立例：<div id="z"/>X</div>Y
   HTML 要素の開始タグにある "/" は、void 要素以外では無視される（non-void-html-element-start-tag-with-trailing-solidus）。
   div は閉じず、X は div の子になり、</div> で閉じる。Y は div の後に来る。
@@ -685,9 +691,11 @@ for (const q of qs) {
 【影響・仕様根拠・修正方針】
 影響：JSON データブロックが壊れて読めず、画面に 'B"}' という意図しない文字列が出る。p の属性値と表示文字列が食い違う
 （データとして使う値と、利用者に見える値が違う）。textarea は今は正しいが、書き方を少し変えると値が変わる。
+style は表示には影響しないが、置き場所が仕様の使用文脈を満たさず、文書が妥当な HTML にならない。
 仕様根拠：WHATWG HTML §13.2.5 トークナイズ（data／RCDATA／RAWTEXT／script data 状態、名前付き文字参照状態の
 「属性内の歴史的理由」の分岐）、§13.2.6.1 textarea 直後の LF 無視、§13.2.6.5 外来内容の規則、
-「SVG 属性名・タグ名の補正」表、HTML 統合点、§13.1.2.1 開始タグの自己終了フラグ。
+「SVG 属性名・タグ名の補正」表、HTML 統合点、§13.1.2.1 開始タグの自己終了フラグ、
+§4.2.6 style 要素の「Contexts in which this element can be used」（Where metadata content is expected／Where flow content is expected, as the first child of its parent）。
 修正方針：
  - textarea：初期値の文字をすべて文字参照で書く（&lt;b&gt;&amp;copy;&lt;b&gt;X&lt;/b&gt;）。
    開始タグの直後に改行を置かず、LF の扱いに頼らない。label で名前を付ける。
@@ -695,7 +703,9 @@ for (const q of qs) {
    script data は "</script" を含まないので途中で終わらない。JSON.parse の結果は "A</script>B"。
    type は application/json のままにし、データブロック（実行されない）とする。
  - p：属性・本文とも "&" を "&amp;" にする（&amp;notit;|&amp;amp=|&amp;amp;）。どちらも文字列 "&notit;|&amp=|&amp;" になる。
- - svg：構造（svg > foreignObject > div, text）はそのままにし、属性名は viewBox と書く。style は無害なコメントのまま維持する。
+ - svg：構造（svg > foreignObject > div, text）はそのままにし、属性名は viewBox と書く。
+ - style（再修正）：無害なコメントの中身と id="b" はそのままにし、head（title の後）へ移す。
+   main の最初の子にしても適合するが、メタデータとして head に置く方が、仕様の版による解釈差がなく確実なため head を選んだ。
 ```
 
 #### 2. 完全な修正版HTML
@@ -707,12 +717,12 @@ for (const q of qs) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Q02 修正版：文字参照・データブロック・SVG名前空間</title>
+<style id="b">/* &lt; &amp; */</style>
 </head>
 <body>
 <main id="m">
   <label for="a">原文（編集可能な初期値）</label>
   <textarea id="a">&lt;b&gt;&amp;copy;&lt;b&gt;X&lt;/b&gt;</textarea>
-  <style id="b">/* &lt; &amp; */</style>
   <script id="c" type="application/json">{"text":"A<\/script>B"}</script>
   <svg id="s" viewBox="0 0 20 20"><foreignObject width="20" height="20"><div id="h">X</div></foreignObject><text>&amp;</text></svg>
   <p id="q" data-v="&amp;notit;|&amp;amp=|&amp;amp;">&amp;notit;|&amp;amp=|&amp;amp;</p>
@@ -776,7 +786,9 @@ export async function run({ browser, check, base }) {
           textContent:tx.textContent,svgAttrs:s.getAttributeNames(),viewBoxAttr:s.getAttribute('viewBox'),viewBoxLower:s.getAttribute('viewbox'),
           viewBoxBase:[s.viewBox.baseVal.x,s.viewBox.baseVal.y,s.viewBox.baseVal.width,s.viewBox.baseVal.height],divParent:div.parentNode.localName},
         dataV:$('q').dataset.v,pText:$('q').textContent,
-        scripts:[...document.scripts].map(x=>x.type)};})()`);
+        scripts:[...document.scripts].map(x=>x.type),
+        styleSlot:(()=>{const e=$('b');const prev=[...e.parentNode.childNodes].slice(0,[...e.parentNode.childNodes].indexOf(e)).filter(n=>n.nodeType===1||(n.nodeType===3&&/\S/.test(n.data)));
+          return {parent:e.parentNode.localName,firstChildOfParent:prev.length===0,sheetRules:e.sheet?e.sheet.cssRules.length:null}})()};})()`);
     data[kind] = r;
     const P = PRED[kind];
     check(`Q02-${kind}: textarea textContent（コードポイント）`, cps(P.textarea), cps(r.textarea));
@@ -793,6 +805,11 @@ export async function run({ browser, check, base }) {
       { attr: r.ns.viewBoxAttr, base: r.ns.viewBoxBase, divParent: r.ns.divParent });
     check(`Q02-${kind}: 実行可能スクリプトなし（script は application/json のみ）`, ['application/json'], r.scripts);
   }
+  // 再修正（採点指摘）：style の配置の適合性。style の使用文脈は「メタデータの場所（head）」か「フローの場所で親の最初の子」。
+  // 元は main の中で textarea の後（最初の子ではない）＝不適合。修正版は head へ移した。
+  check('Q02-original: style の配置（main 内・最初の子ではない＝不適合）', { parent: 'main', firstChildOfParent: false, sheetRules: 0 }, data.original.styleSlot);
+  check('Q02-fixed: style の配置（head 内・メタデータの場所＝適合）、規則0件で表示に影響しない', { parent: 'head', firstChildOfParent: false, sheetRules: 0 }, data.fixed.styleSlot);
+  check('Q02-fixed: main の子要素の並び（style を移しても他の構造は不変）', ['label', 'textarea', 'script', 'svg', 'p'], data.fixed.mainChildren.filter((x) => !x.startsWith('#text:')));
   check('Q02-fixed: 意図しないテキストノードなし（main 直下は空白のみ）', true,
     data.fixed.mainChildren.filter((x) => x.startsWith('#text:')).every((x) => /^#text:\s*$/.test(x)));
   // 自己終了構文の独立例
@@ -810,7 +827,8 @@ export async function run({ browser, check, base }) {
 【実行・再現手順】
 1. html-exam/q02/ に original.html（LF 改行。CRLF にしないこと）・fixed.html・test.mjs を保存する。共通ハーネスは Q01 と同じ。
 2. html-exam/ で `node run.mjs q02` を実行する（Edge・Chrome の headless、ローカルサーバー 127.0.0.1 のみ）。
-3. 結果は results/q02-edge.json, results/q02-chrome.json に保存される。
+3. 結果は results/q02-edge.json, results/q02-chrome.json に保存される（results フォルダーは事前に作成しておく）。
+4. 再修正時（2026-12-19）は、作業フォルダーが削除済みだったため、共通ハーネスを Q01 の回答欄3に掲載した全文から復元して実行した。
    文字列はすべてコードポイント列（U+XXXX）で比較している。
 ```
 
@@ -832,25 +850,33 @@ export async function run({ browser, check, base }) {
 | 修正版：data-v と表示文字列 | ともに "&notit;\|&amp=\|&amp;" | 一致（コードポイント比較） | 合格 |
 | 修正版：意図しないテキストなし | main 直下の Text は空白だけ | 一致 | 合格 |
 | 実行スクリプトなし | document.scripts の type は application/json の1個だけ | 元・修正版とも一致 | 合格 |
+| 元：style の配置 | main の中・最初の子ではない（不適合） | parent main、firstChild false、規則0件 | 合格（不適合を検出） |
+| 修正版：style の配置（再修正） | head の中（メタデータの場所）・規則0件、textContent は不変 | parent head、規則0件、textContent "/* &lt; &amp; */"（コードポイント一致） | 合格 |
+| 修正版：main の子要素の並び | label, textarea, script, svg, p（style を移しても他の構造は不変） | 一致 | 合格 |
 | 自己終了構文の独立例 | <div/> は閉じない（X が子）、svg 内 <circle/> は閉じる、<br/> は空 | 一致 | 合格 |
 
 ```text
 【ビルド／HTML適合性・ブラウザー起動結果】
 - 環境：Windows 11 Pro 10.0.26200 x64、Node.js v24.19.0、Edge 159.0.4402.55、Chrome 159.0.8154.59（いずれも headless=new、既定設定、1280×800、DPR1）。
-- 結果：Edge 24/24 合格、Chrome 24/24 合格、失敗 0。
+- 結果（再修正後、2026-12-19）：Edge 27/27 合格、Chrome 27/27 合格、失敗 0。初回提出時は 24/24（style の配置は検査していなかった）。
 - 適合性：検査器は未実施（Q01 と同じ理由）。修正版で確認した内容は次のとおり。
   - 意図しないノードが生成されないこと（main 直下に空白以外の Text がない）
   - textarea はエスケープ可能な生テキストで、"</textarea" を含まない
   - script データブロックは "<!--" と "</script" を含まない
   - 属性値に曖昧なアンパサンドがない
   - DOCTYPE・UTF-8・lang・title・viewport がある
+  - style は head の中にある（再修正で追加。初回提出では main 内の2番目で不適合だった）
 
 【GUI操作・実測ログ・証拠】
 - 読み込みと DOM 取得を自動化した。textarea の値は value・defaultValue でも確認した。
 - 証拠：results/q02-*.json の data.original / data.fixed（textarea, style, script, json, afterScript, mainChildren, ns, dataV, pText）と、data.selfClosing。
 
 【不具合・修正・再テスト結果】
-- 予測と実測の不一致：0件。修正版の不具合：0件。再テストは不要。
+- 予測と実測の不一致：0件。
+- 修正版の不具合（採点で指摘）：1件。初回提出の修正版では、style を元コードと同じ main の中（textarea の後ろ）に残しており、
+  style の使用文脈（head か、フローの場所なら親の最初の子）を満たしていなかった。私の代替の適合性確認にも、この項目が入っていなかった。
+  → style を head へ移し、配置の検査3件をテストに追加した。Q02 だけを両ブラウザーで再実行し、27/27 で合格。
+  textarea・style・JSON・data-v・SVG の値は変わっていないことを、同じ検査で確認した。
 
 【未解決・未検証・ブラウザー差】
 - Firefox は未検証（未インストール）。検査器による正式な適合性検査は未実施。
@@ -858,7 +884,7 @@ export async function run({ browser, check, base }) {
 
 【要件別の自己評価（最終採点ではない）】
 - 原因分析・予測・根拠：状態ごとの導出と、属性の歴史的分岐を説明し、全項目で予測どおり → 3/3
-- 修正版HTML：3つの指定値を満たし、JSON は実行されず、svg の構造を保持 → 4/4
+- 修正版HTML：3つの指定値を満たし、JSON は実行されず、svg の構造を保持。初回提出は style の配置が不適合（採点で −1）。再修正で解消 → 再修正後 4/4（初回提出は 3/4）
 - 実測・検証：コードポイント比較・JSON.parse・名前空間・後続ノードを2ブラウザーで確認。Firefox は未検証 → 2.5/3
 ```
 
@@ -3846,7 +3872,7 @@ await b.close(); await s.close();
 | 問題 | 自己評価（10点） | 未検証項目 | 証拠の有無 |
 |---|---|---|---|
 | Q01 | 9.5 | Firefox、正式な適合性検査器 | あり（Edge 22/22・Chrome 22/22、DOM のシリアライズ、断片解析、再解析の結果） |
-| Q02 | 9.5 | Firefox、正式な適合性検査器 | あり（Edge 24/24・Chrome 24/24、トークン化の結果、名前空間、コンソールの SyntaxError） |
+| Q02 | 9.5（採点では 8.5。style の配置の不適合を再修正済み） | Firefox、正式な適合性検査器 | あり（再修正後 Edge 27/27・Chrome 27/27、トークン化の結果、名前空間、style の配置） |
 | Q03 | 9 | Firefox、複数選択 select の Ctrl+クリックによる GUI 操作 | あり（Edge 30/30・Chrome 30/30、ローカル受信ログの URL・method・本文） |
 | Q04 | 9 | Firefox、検証バブルの画素 | あり（Edge 53/53・Chrome 53/53、invalid イベント・validity・受信ログ） |
 | Q05 | 9 | Firefox、実際のスクリーンリーダーの読み上げ | あり（Edge 67/67・Chrome 67/67、スロット配置・AX ツリー） |
@@ -3897,6 +3923,7 @@ await b.close(); await s.close();
   Q10：テストの例外2件 → 修正。Tab 順の細部2点は予測が外れた。radio 単体の required が AX に公開されないため、
        製品に role="radiogroup" aria-required="true" を追加し、全体を再試験して 32/32。
 - 合格済みの問題は再実行していない（修正した問題だけを再実行した）。
+- 再修正（2026-12-19、採点での指摘による）：Q02 の修正版で style が main の中の2番目にあり不適合だったため head へ移し、Q02 だけを再試験した（Edge・Chrome とも 27/27）。
 
 【未実装・未解決・未検証】
 - 未実装：なし（全10問の修正版を完成させた）。
