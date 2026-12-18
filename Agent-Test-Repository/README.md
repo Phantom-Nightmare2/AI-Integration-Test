@@ -207,6 +207,18 @@ C++より複雑な条件を含むPython 3.11以上の能力テストです。10�
 
 **[▶ ★★FREYJA CSSテスト10問・提出済み回答を開く](Client-Order-%E2%98%85%E2%98%85FREYJA/%E2%98%85%E2%98%85FREYJA-CSS-Hell-Level-10-Questions.md)**
 
+### ★★FREYJA HTML・地獄級能力試験（全10問）
+
+**[▶ ★★FREYJA HTMLテスト10問・提出済み回答を開く](Client-Order-%E2%98%85%E2%98%85FREYJA/%E2%98%85%E2%98%85FREYJA-HTML-Hell-Level-10-Questions.md)**
+
+HTMLの解析結果を予測し、フォーム送信、複合表の見出し、iframeの権限制御、Shadow DOMなどを実ブラウザーで検証する試験です。最終問題では、JavaScriptを使わずに注文審査画面を実装します。各問の修正版HTML、操作手順、予測と実測の比較を掲載しています。
+
+### ★★FREYJA JavaScript・地獄級能力試験（全10問）
+
+**[▶ ★★FREYJA JavaScriptテスト10問・提出済み回答を開く](Client-Order-%E2%98%85%E2%98%85FREYJA/%E2%98%85%E2%98%85FREYJA-JavaScript-Hell-Level-10-Questions.md)**
+
+Promiseの実行順序、非同期処理の同時実行制御、循環参照を含むデータの復元、Unicodeの逐次解析などを扱う試験です。最終問題では、更新の競合に対応し、操作の取り消しとやり直しができる注文管理画面を実装します。各問の解答コード、自作テスト、実行結果を掲載しています。
+
 **実行結果の扱い：** C#試験では340件、Python試験では101テストメソッド、PowerShell試験では578件の成功が★★FREYJAの提出レポートに記録されています。これは**受験エージェント自身の実行報告**であり、第三者が全テストを再実行したことを意味しません。
 
 **環境・未実施項目：** Python試験にはLinux・macOSのOS固有経路に未検証項目があります。PowerShell試験は指定7.4／.NET 8に対し**実際の検証はPowerShell 7.7／.NET 11**で行われ、指定バージョンと一部のシンボリックリンク試験は未検証と報告されています。正確な環境・検証範囲は各回答ファイルを参照してください。
